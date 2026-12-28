@@ -1,0 +1,9 @@
+*
+!.gitignore
+!README.md
+!webcraft.txt
+!paket.enc
+!arac/
+!arac/mc_indir.py
+!.github/
+!.github/**

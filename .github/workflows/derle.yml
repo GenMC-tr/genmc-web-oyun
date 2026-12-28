@@ -1,0 +1,137 @@
+name: Derle
+# Depo herkese açık: bütün çıktılar şifrelidir, çatal istekleri (pull_request) hiçbir işi başlatmaz.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [paket.enc, webcraft.txt, "arac/**", ".github/workflows/derle.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: derle
+  cancel-in-progress: true
+env:
+  ANAHTAR: ${{ secrets.PAKET_ANAHTARI }}
+  SIFRE: "openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -pass env:ANAHTAR"
+jobs:
+  derle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - name: Yer ve bellek
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo swapoff -a || true
+          sudo fallocate -l 14G /takas && sudo chmod 600 /takas && sudo mkswap /takas > /dev/null && sudo swapon /takas
+          free -g; df -h / | tail -1; nproc
+      - name: Paketi aç
+        run: |
+          $SIFRE -d -in paket.enc | tar xz
+          git clone -q https://github.com/chiikabu/webcraft && git -C webcraft checkout -q "$(cat webcraft.txt)"
+          python3 arac/uyarla.py kaynak webcraft
+          echo "MOTOR=motor-$(cat webcraft.txt)-$(cd webcraft && git diff -- '*.java' | sha256sum | cut -c1-16)" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - run: echo "JDK17_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "25" }
+      - run: |
+          echo "JDK25_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          echo "JAVA25=$JAVA_HOME" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "24" }
+      - uses: actions/cache@v4
+        with:
+          path: ~/araclar
+          key: araclar-naga30.0.1-1
+      - name: Araçlar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -m pip install -q -r webcraft/scripts/requirements-ci.txt brotli
+          rustup target add wasm32-unknown-unknown
+          mkdir -p ~/araclar && cd ~/araclar
+          [ -x bin/naga ] || cargo install -q naga-cli --version 30.0.1 --locked --root ~/araclar
+          if [ ! -d binaryen ]; then
+            gh release download -R WebAssembly/binaryen -p '*x86_64-linux.tar.gz' -O b.tgz
+            mkdir binaryen && tar xzf b.tgz -C binaryen --strip-components=1 && rm b.tgz
+          fi
+          echo "BINARYEN=$HOME/araclar/binaryen" >> "$GITHUB_ENV"
+          echo "$HOME/araclar/bin" >> "$GITHUB_PATH"; echo "$HOME/araclar/binaryen/bin" >> "$GITHUB_PATH"
+          binaryen/bin/wasm-opt --version
+      - name: Minecraft 26.3 (Mojang'dan)
+        run: python3 arac/mc_indir.py mc
+      - name: Şifreli motor önbelleği
+        id: motor
+        uses: actions/cache/restore@v4
+        with:
+          path: motor.enc
+          key: ${{ env.MOTOR }}
+      - name: Motoru aç
+        if: steps.motor.outputs.cache-hit == 'true'
+        run: $SIFRE -d -in motor.enc | tar x --zstd && rm motor.enc
+      - name: Motoru derle
+        if: steps.motor.outputs.cache-hit != 'true'
+        working-directory: webcraft
+        env:
+          JAVA_HOME: ${{ env.JDK17_HOME }}
+        run: |
+          for a in sources jar compiler link; do
+            echo "::group::$a"; date +%T
+            /usr/bin/time -f "$a: %E, en çok %M KB" python3 build.py $a --minecraft-dir "$GITHUB_WORKSPACE/mc"
+            echo "::endgroup::"
+          done
+          ls -l build/engine
+      - name: Motoru sakla
+        if: steps.motor.outputs.cache-hit != 'true'
+        run: |
+          rm -rf webcraft/build/raw webcraft/build/engine-cache webcraft/target_teavm_263/build/tmp
+          tar c --zstd webcraft/build/engine webcraft/build/client-26.3-patched.jar* webcraft/target_teavm_263/build webcraft/build/teavm/source/core/node_modules | $SIFRE -salt -out motor.enc
+          ls -l motor.enc
+      - uses: actions/cache/save@v4
+        if: steps.motor.outputs.cache-hit != 'true'
+        with:
+          path: motor.enc
+          key: ${{ env.MOTOR }}
+      - name: Site
+        working-directory: webcraft
+        env:
+          JAVA_HOME: ${{ env.JDK17_HOME }}
+        run: |
+          rm -f ../motor.enc
+          python3 build.py site --no-relays --minecraft-dir "$GITHUB_WORKSPACE/mc"
+      - name: Yayın klasörü
+        run: |
+          mkdir -p is/kur
+          python3 arac/uyarla.py site webcraft/site
+          mv webcraft/site is/kur/oyun
+          cp webcraft/LICENSE webcraft/NOTICE is/kur/oyun/
+          cp -r site kapi kurulum relay is/kur/
+          du -sh is/kur/oyun; du -sh is/kur/oyun/* | sort -rh | head -25
+          find is/kur -type f | wc -l
+          tar cz -C is/kur . | $SIFRE -salt -out webtest-webcraft.tgz.enc
+          ls -l webtest-webcraft.tgz.enc; sha256sum webtest-webcraft.tgz.enc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: webtest-webcraft
+          path: webtest-webcraft.tgz.enc
+          compression-level: 0
+          retention-days: 14
+      - name: Uçtan uca deneme
+        run: |
+          curl -fsSL "https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_linux_amd64.tar.gz" | tar xz -C is caddy
+          python3 arac/mc_indir.py mc is/mc
+          bash test/calistir.sh
+      - name: Görüntüleri şifrele
+        if: always()
+        run: tar cz -C is goruntu | $SIFRE -salt -out goruntu.tgz.enc
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: goruntu
+          path: goruntu.tgz.enc
+          compression-level: 0
+          retention-days: 7
