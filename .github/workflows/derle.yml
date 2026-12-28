@@ -30,7 +30,7 @@ jobs:
           $SIFRE -d -in paket.enc | tar xz
           git clone -q https://github.com/chiikabu/webcraft && git -C webcraft checkout -q "$(cat webcraft.txt)"
           python3 arac/uyarla.py kaynak webcraft
-          echo "MOTOR=motor-$(cat webcraft.txt)-$(cd webcraft && git diff -- '*.java' | sha256sum | cut -c1-16)" >> "$GITHUB_ENV"
+          echo "MOTOR=motor-$(cat webcraft.txt)-$(cd webcraft && git add -A target_teavm_263/src && git diff --cached -- '*.java' | sha256sum | cut -c1-16)" >> "$GITHUB_ENV"
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "17" }
       - run: echo "JDK17_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
