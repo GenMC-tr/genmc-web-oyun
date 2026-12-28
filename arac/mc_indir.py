@@ -52,6 +52,11 @@ def main():
         parca = kitaplik.get("downloads", {}).get("artifact")
         if parca:
             isler.append((parca["url"], parca["sha1"], kok / "libraries" / parca["path"]))
+    # Mojang bu ikisini sonradan kendi yapımıyla değiştirdi; webcraft özgün sürüme göre derlenir.
+    for ad in ("lwjgl-freetype", "lwjgl-shaderc"):
+        yol = f"org/lwjgl/{ad}/3.4.3/{ad}-3.4.3.jar"
+        url = "https://repo1.maven.org/maven2/" + yol
+        isler.append((url, al(url + ".sha1").decode().split()[0], kok / "libraries" / yol))
     for sha in {n["hash"] for n in json.loads(dizin_yeri.read_bytes())["objects"].values()}:
         isler.append((f"https://resources.download.minecraft.net/{sha[:2]}/{sha}", sha,
                       kok / "assets" / "objects" / sha[:2] / sha))
