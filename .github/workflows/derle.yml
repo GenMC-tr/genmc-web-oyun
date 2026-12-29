@@ -47,6 +47,18 @@ jobs:
         with:
           path: ~/araclar
           key: araclar-naga30.0.1-1
+      - uses: actions/cache@v4
+        with:
+          path: ses-kopru/target
+          key: ses-kopru-2
+      - name: Ses köprüsü
+        run: |
+          node --check site/ses.js && node --check site/ses-isci.js && node --check site/oyun-baglanti.js
+          rustup target add x86_64-unknown-linux-musl
+          command -v musl-gcc || { sudo apt-get update -qq && sudo apt-get install -qq -y musl-tools > /dev/null; }
+          cd ses-kopru && cargo build -q --release --target x86_64-unknown-linux-musl
+          install -Dm755 target/x86_64-unknown-linux-musl/release/genmc-ses ../relay/genmc-ses
+          ls -l ../relay
       - name: Araçlar
         env:
           GH_TOKEN: ${{ github.token }}
